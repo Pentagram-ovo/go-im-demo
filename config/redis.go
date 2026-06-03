@@ -2,7 +2,6 @@ package config
 
 import (
 	"context"
-	"os"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -10,24 +9,24 @@ import (
 
 var Rdb *redis.Client
 
-func InitRedis() {
-	addr := os.Getenv("REDIS_HOST") + ":" + os.Getenv("REDIS_PORT")
-	if os.Getenv("REDIS_PORT") == "" {
-		addr = "192.168.18.132:6379"
-	}
-
+func InitRedis(cfg RedisConfig) {
 	Rdb = redis.NewClient(&redis.Options{
-		Addr:     addr, // 固定
-		Password: "",   // 无密码为空
-		DB:       0,    // 默认库
+		Addr:     cfg.Addr(),
+		Password: cfg.Password,
+		DB:       cfg.DB,
 	})
 
-	// 测试连通
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_, err := Rdb.Ping(ctx).Result()
 	if err != nil {
 		panic("redis 连接失败：" + err.Error())
 	}
 	println("redis 连接成功")
+}
+
+func CloseRedis() {
+	if Rdb != nil {
+		Rdb.Close()
+	}
 }

@@ -1,0 +1,39 @@
+server:
+  port: 8080
+  grpc_port: 50051
+  read_timeout: 10s
+  write_timeout: 10s
+  shutdown_timeout: 30s
+
+mysql:
+  host: 127.0.0.1
+  port: 3306
+  user: root
+  password: "123456"
+  database: im
+  max_idle_conns: 10
+  max_open_conns: 100
+  conn_max_lifetime: 3600s
+
+redis:
+  host: 192.168.18.132
+  port: 6379
+  password: ""
+  db: 0
+
+jwt:
+  secret: "dev_default_secret_987654321"
+  expire_hours: 24
+
+log:
+  level: debug       # debug / info / warn / error
+  format: console    # console / json
+
+rate_limit:
+  enabled: true
+  global_rps: 100     # 全局每秒请求数
+  per_ip_rps: 20      # 单IP每秒请求数
+  login_rps: 5        # 登录接口限流
+  register_rps: 3     # 注册接口限流
+
+sensitive_words_file: config/sensitive_words.txt

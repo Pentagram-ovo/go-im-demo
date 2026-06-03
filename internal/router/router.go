@@ -2,10 +2,11 @@ package router
 
 import (
 	"encoding/json"
-	"log"
 	"net/http"
 
+	"go-im-demo/config"
 	"go-im-demo/internal/api"
+	"go-im-demo/internal/logger"
 	"go-im-demo/internal/middleware"
 	"go-im-demo/internal/service"
 	"go-im-demo/internal/ws"
@@ -21,34 +22,56 @@ var (
 	}
 )
 
+func GetHub() *ws.Hub {
+	return hub
+}
+
 func SetupRouter(
 	userHandler *api.UserHandler,
 	messageHandler *api.MessageHandler,
 	messageService *service.MessageService,
 	userService *service.UserService,
+	roomService *service.RoomService,
+	rlCfg config.RateLimitConfig,
 ) *gin.Engine {
 	r := gin.Default()
 	r.Use(middleware.Cors())
+
+	// 限流中间件
+	if rlCfg.Enabled {
+		r.Use(middleware.GlobalRateLimit(int(rlCfg.GlobalRPS), int(rlCfg.GlobalRPS)))
+		r.Use(middleware.PerIPRateLimit(int(rlCfg.PerIPRPS), int(rlCfg.PerIPRPS)*2))
+	}
 
 	// 静态文件
 	r.StaticFile("/", "./public/index.html")
 	r.StaticFile("/login.html", "./public/login.html")
 	r.Static("/static", "./public/static")
 
-	// REST 接口
-	r.POST("/register", userHandler.Register)
-	r.POST("/login", userHandler.Login)
+	// REST 接口（注册/登录有独立限流）
+	registerGroup := r.Group("/register")
+	if rlCfg.Enabled {
+		registerGroup.Use(middleware.RegisterRateLimit(int(rlCfg.RegisterRPS)))
+	}
+	registerGroup.POST("", userHandler.Register)
+
+	loginGroup := r.Group("/login")
+	if rlCfg.Enabled {
+		loginGroup.Use(middleware.LoginRateLimit(int(rlCfg.LoginRPS)))
+	}
+	loginGroup.POST("", userHandler.Login)
+
 	r.GET("/messages", messageHandler.GetHistory)
 
 	// WebSocket
 	r.GET("/ws", func(c *gin.Context) {
-		handleWebSocket(c, messageService, userService)
+		handleWebSocket(c, messageService, userService, roomService)
 	})
 
 	return r
 }
 
-func handleWebSocket(c *gin.Context, msgService *service.MessageService, userService *service.UserService) {
+func handleWebSocket(c *gin.Context, msgService *service.MessageService, userService *service.UserService, roomService *service.RoomService) {
 	token := c.Query("token")
 	if token == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "缺少token"})
@@ -66,23 +89,23 @@ func handleWebSocket(c *gin.Context, msgService *service.MessageService, userSer
 
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
-		log.Printf("WebSocket升级失败: %v\n", err)
+		logger.L.Errorw("WebSocket升级失败", "error", err)
 		return
 	}
 
-	client := ws.NewClient(claims.UserID, claims.UserName, conn, msgService, userService)
+	client := ws.NewClient(claims.UserID, claims.UserName, conn, msgService, userService, roomService)
 	hub.Register(claims.UserName, client)
 
 	// 拉取离线消息
 	unreadMsgs, err := msgService.GetUnreadMessages(claims.UserID)
 	if err != nil {
-		log.Printf("拉取离线消息失败: %v", err)
+		logger.L.Errorw("拉取离线消息失败", "userID", claims.UserID, "error", err)
 	} else {
 		for _, msg := range unreadMsgs {
 			fromUser, err := userService.GetUserById(msg.FromID)
 			if err != nil {
-				log.Printf("获取发送者信息失败: %v", err)
-				continue // 修复：改为 continue，不要 return
+				logger.L.Errorw("获取发送者信息失败", "error", err)
+				continue
 			}
 			pushMsg := map[string]interface{}{
 				"from":    fromUser.Username,
@@ -93,9 +116,8 @@ func handleWebSocket(c *gin.Context, msgService *service.MessageService, userSer
 			data, _ := json.Marshal(pushMsg)
 			client.Send <- data
 
-			// 标记已读
 			if err := msgService.MarkAsRead(msg.ID); err != nil {
-				log.Printf("标记已读失败: %v", err)
+				logger.L.Errorw("标记已读失败", "msgID", msg.ID, "error", err)
 			}
 		}
 	}
@@ -105,5 +127,5 @@ func handleWebSocket(c *gin.Context, msgService *service.MessageService, userSer
 	go client.WritePump()
 	go client.ReadPump(hub)
 
-	log.Printf("用户 %s 已上线\n", claims.UserName)
+	logger.L.Infow("用户上线", "user", claims.UserName)
 }

@@ -3,10 +3,13 @@ package ws
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"strings"
 	"time"
 
+	"go-im-demo/internal/filter"
 	"go-im-demo/internal/grpc"
+	"go-im-demo/internal/logger"
+	"go-im-demo/internal/model"
 	"go-im-demo/internal/service"
 	pb "go-im-demo/proto/chat"
 
@@ -21,6 +24,7 @@ type Client struct {
 	Send        chan []byte
 	MsgService  *service.MessageService
 	UserService *service.UserService
+	RoomService *service.RoomService
 }
 
 type Message struct {
@@ -30,8 +34,11 @@ type Message struct {
 	Time    int64  `json:"time"`
 }
 
-// NewClient 创建一个新的客户端实例
-func NewClient(userID uint, userName string, conn *websocket.Conn, msgService *service.MessageService, userService *service.UserService) *Client {
+func NewClient(userID uint, userName string, conn *websocket.Conn,
+	msgService *service.MessageService,
+	userService *service.UserService,
+	roomService *service.RoomService,
+) *Client {
 	return &Client{
 		UserID:      userID,
 		UserName:    userName,
@@ -39,16 +46,16 @@ func NewClient(userID uint, userName string, conn *websocket.Conn, msgService *s
 		Send:        make(chan []byte, 256),
 		MsgService:  msgService,
 		UserService: userService,
+		RoomService: roomService,
 	}
 }
 
-// ReadPump 从 WebSocket 读取消息
 func (c *Client) ReadPump(hub *Hub) {
 	defer func() {
 		hub.Unregister(c.UserName)
 		close(c.Send)
 		c.Conn.Close()
-		log.Printf("用户 %s 已断开连接\n", c.UserName)
+		logger.L.Infow("用户断开连接", "user", c.UserName)
 	}()
 
 	for {
@@ -57,7 +64,6 @@ func (c *Client) ReadPump(hub *Hub) {
 			break
 		}
 
-		// 心跳处理
 		var typeMsg struct {
 			Type string `json:"type"`
 		}
@@ -69,18 +75,25 @@ func (c *Client) ReadPump(hub *Hub) {
 
 		var msg Message
 		if err := json.Unmarshal(rawMsg, &msg); err != nil {
-			log.Println("JSON解析失败:", err)
+			logger.L.Warnw("JSON解析失败", "error", err)
 			continue
 		}
 		msg.From = c.UserName
 		msg.Time = time.Now().Unix()
 
-		// /online 命令
-		if msg.Content == "/online" {
-			onlineUsers := hub.OnlineUsers()
-			jsonUsers, _ := json.Marshal(onlineUsers)
-			hub.SendToUser(c.UserName, jsonUsers)
-			continue
+		// 特殊命令处理
+		if strings.HasPrefix(msg.Content, "/") {
+			if msg.Content == "/online" {
+				onlineUsers := hub.OnlineUsers()
+				jsonUsers, _ := json.Marshal(onlineUsers)
+				hub.SendToUser(c.UserName, jsonUsers)
+				continue
+			}
+			// 群聊命令
+			if result := hub.HandleRoomCommand(msg.Content, c.UserName, c.RoomService, c.UserID); result != nil {
+				c.Send <- result
+				continue
+			}
 		}
 
 		// 消息校验
@@ -93,16 +106,42 @@ func (c *Client) ReadPump(hub *Hub) {
 			continue
 		}
 
-		// 序列化消息用于实时转发
+		// 敏感词过滤
+		if word := filter.DefaultFilter.FindOne(msg.Content); word != "" {
+			c.Send <- []byte("消息包含敏感词，发送失败")
+			logger.L.Warnw("敏感词拦截", "user", c.UserName, "word", word)
+			continue
+		}
+
+		// 群聊消息：to 以 # 开头
+		if strings.HasPrefix(msg.To, "#") {
+			roomName := msg.To[1:]
+			room, err := c.RoomService.GetRoomByName(roomName)
+			if err != nil {
+				c.Send <- []byte("房间不存在: " + roomName)
+				continue
+			}
+			jsonData, _ := json.Marshal(msg)
+			hub.BroadcastToRoom(roomName, c.UserName, jsonData)
+			// 异步落库
+			go func() {
+				c.RoomService.SaveRoomMessage(&model.RoomMessage{
+					RoomID:  room.ID,
+					FromID:  c.UserID,
+					Content: msg.Content,
+				})
+			}()
+			continue
+		}
+
+		// 单聊消息处理
 		jsonData, err := json.Marshal(msg)
 		if err != nil {
 			c.Send <- []byte("系统错误：消息发送失败")
 			continue
 		}
 
-		// 尝试在线转发
 		if success := hub.SendToUser(msg.To, jsonData); success {
-			// 在线情况：异步通过 gRPC 落库，标记已读
 			if targetClient, ok := hub.GetClient(msg.To); ok {
 				go func() {
 					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -114,12 +153,11 @@ func (c *Client) ReadPump(hub *Hub) {
 						IsRead:  true,
 					})
 					if err != nil {
-						log.Println("gRPC落库失败(在线):", err)
+						logger.L.Errorw("gRPC落库失败(在线)", "error", err)
 					}
 				}()
 			}
 		} else {
-			// 离线情况：查询目标用户ID，然后异步通过 gRPC 落库，标记未读
 			targetUser, err := c.UserService.GetUserByUsername(msg.To)
 			if err != nil {
 				c.Send <- []byte("系统错误：目标用户不存在")
@@ -135,7 +173,7 @@ func (c *Client) ReadPump(hub *Hub) {
 					IsRead:  false,
 				})
 				if err != nil {
-					log.Println("gRPC落库失败(离线):", err)
+					logger.L.Errorw("gRPC落库失败(离线)", "error", err)
 				}
 			}()
 			c.Send <- []byte("系统提示：对方不在线，消息已离线保存")
@@ -143,7 +181,6 @@ func (c *Client) ReadPump(hub *Hub) {
 	}
 }
 
-// WritePump 从 Send 通道取出消息并写入 WebSocket
 func (c *Client) WritePump() {
 	defer func() {
 		c.Conn.Close()
@@ -152,7 +189,7 @@ func (c *Client) WritePump() {
 	for message := range c.Send {
 		err := c.Conn.WriteMessage(websocket.TextMessage, message)
 		if err != nil {
-			log.Printf("向用户 %s 发送消息失败: %v\n", c.UserName, err)
+			logger.L.Errorw("发送消息失败", "user", c.UserName, "error", err)
 			break
 		}
 	}

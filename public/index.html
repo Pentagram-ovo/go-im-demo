@@ -36,16 +36,16 @@
             overflow: hidden;
         }
         .sidebar {
-            width: 220px;
+            width: 240px;
             background: #f8f9fa;
             border-right: 1px solid #ddd;
             padding: 15px;
             overflow-y: auto;
         }
         .sidebar h3 {
-            margin-bottom: 10px;
+            margin: 10px 0 8px;
             color: #333;
-            font-size: 16px;
+            font-size: 14px;
             border-bottom: 2px solid #667eea;
             padding-bottom: 5px;
         }
@@ -54,21 +54,49 @@
             padding: 0;
         }
         .sidebar li {
-            padding: 8px 0;
-            border-bottom: 1px solid #eee;
-            font-size: 14px;
+            padding: 6px 0;
+            font-size: 13px;
             color: #555;
+            cursor: pointer;
+        }
+        .sidebar li:hover { color: #667eea; }
+        .room-input {
+            display: flex;
+            gap: 4px;
+            margin: 5px 0;
+        }
+        .room-input input {
+            flex: 1;
+            padding: 6px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+        .room-input button {
+            padding: 6px 10px;
+            background: #667eea;
+            color: #fff;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
         }
         .online-count {
-            font-size: 14px;
+            font-size: 12px;
             color: #27ae60;
-            font-weight: bold;
-            margin-bottom: 10px;
+            margin-bottom: 5px;
         }
         .chat-area {
             flex: 1;
             display: flex;
             flex-direction: column;
+        }
+        .chat-header {
+            padding: 10px 20px;
+            background: #fff;
+            border-bottom: 1px solid #ddd;
+            font-size: 14px;
+            color: #333;
         }
         .messages {
             flex: 1;
@@ -142,14 +170,14 @@
             background: #5a6fd6;
         }
         #targetUser {
-            width: 150px;
+            width: 160px;
         }
     </style>
 </head>
 <body>
 <div class="header">
     <div>
-        <h1>💬 Go IM Demo</h1>
+        <h1>Go IM Demo</h1>
         <p>当前用户：<span id="currentUserDisplay"></span></p>
     </div>
     <button onclick="disconnect()">退出</button>
@@ -159,11 +187,27 @@
         <h3>在线用户</h3>
         <p class="online-count" id="onlineCount">0 人在线</p>
         <ul id="onlineUsers"></ul>
+
+        <h3>群聊房间</h3>
+        <ul id="roomList"></ul>
+        <div class="room-input">
+            <input type="text" id="newRoomName" placeholder="房间名">
+            <button onclick="createRoom()">创建</button>
+        </div>
+        <div class="room-input">
+            <input type="text" id="joinRoomName" placeholder="加入房间">
+            <button onclick="joinRoom()">加入</button>
+        </div>
+        <div style="margin-top:10px;font-size:11px;color:#999;">
+            提示: 发送框输入 #房间名 发群聊<br>
+            命令: /rooms /join /create /leave
+        </div>
     </div>
     <div class="chat-area">
+        <div class="chat-header" id="chatTarget">私聊</div>
         <div class="messages" id="messages"></div>
         <div class="input-area">
-            <input type="text" id="targetUser" placeholder="对方用户名">
+            <input type="text" id="targetUser" placeholder="对方用户名或 #房间名">
             <input type="text" id="msgInput" placeholder="输入消息...">
             <button onclick="sendMsg()">发送</button>
             <button onclick="loadHistory()">历史</button>

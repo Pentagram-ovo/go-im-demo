@@ -1,28 +1,40 @@
 version: "3.8"
+
 services:
   mysql:
     image: mysql:8.0
     container_name: im-mysql
-    restart: always
+    restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: 123456
+      MYSQL_ROOT_PASSWORD: "123456"
       MYSQL_DATABASE: im
     ports:
-      - "3307:3306"
+      - "3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p123456"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    command: --default-authentication-plugin=mysql_native_password
 
   redis:
     image: redis:7-alpine
     container_name: im-redis
-    restart: always
+    restart: unless-stopped
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   app:
     build: .
     container_name: im-app
-    restart: always
+    restart: unless-stopped
     ports:
       - "8080:8080"
       - "50051:50051"
@@ -34,9 +46,14 @@ services:
       MYSQL_DB: im
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      PORT: "8080"
+      GRPC_PORT: "50051"
+      JWT_SECRET_KEY: "production_jwt_secret_change_me"
     depends_on:
-      - mysql
-      - redis
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
   mysql_data:

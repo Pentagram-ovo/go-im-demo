@@ -1,14 +1,16 @@
 package ws
 
 import (
+	"encoding/json"
+	"go-im-demo/internal/logger"
 	"go-im-demo/internal/service"
-	"log"
 	"sync"
 )
 
-// Hub 管理所有在线连接
+// Hub 管理所有在线连接和房间
 type Hub struct {
-	clients sync.Map // key: userID(string), value: *Client
+	clients sync.Map // key: username(string), value: *Client
+	rooms   sync.Map // key: roomName(string), value: *sync.Map[username]struct{}
 }
 
 // NewHub 创建一个新的 Hub
@@ -21,16 +23,21 @@ func (h *Hub) Register(username string, client *Client) {
 	h.clients.Store(username, client)
 	err := service.AddUserOnline(username)
 	if err != nil {
-		log.Println(err)
+		logger.L.Errorw("添加在线用户失败", "user", username, "error", err)
 	}
 }
 
-// Unregister 从 Hub 中移除用户连接
+// Unregister 从 Hub 中移除用户连接，同时从所有房间移除
 func (h *Hub) Unregister(username string) {
 	h.clients.Delete(username)
+	h.rooms.Range(func(key, value interface{}) bool {
+		roomUsers := value.(*sync.Map)
+		roomUsers.Delete(username)
+		return true
+	})
 	err := service.RemoveUserOnline(username)
 	if err != nil {
-		log.Println(err)
+		logger.L.Errorw("移除在线用户失败", "user", username, "error", err)
 	}
 }
 
@@ -43,7 +50,7 @@ func (h *Hub) GetClient(username string) (*Client, bool) {
 	return value.(*Client), true
 }
 
-// SendToUser 向指定用户发送消息，如果用户不在线则返回 false
+// SendToUser 向指定用户发送消息
 func (h *Hub) SendToUser(username string, message []byte) bool {
 	client, ok := h.GetClient(username)
 	if !ok {
@@ -53,13 +60,113 @@ func (h *Hub) SendToUser(username string, message []byte) bool {
 	return true
 }
 
-// OnlineUsers 返回当前在线用户 ID 列表（调试用）
+// OnlineUsers 返回当前在线用户名列表
 func (h *Hub) OnlineUsers() []string {
-	var users []string
 	users, err := service.GetOnlineUsers()
 	if err != nil {
-		log.Println(err)
+		logger.L.Errorw("获取在线用户失败", "error", err)
 		return nil
 	}
 	return users
+}
+
+// JoinRoom 将用户加入房间
+func (h *Hub) JoinRoom(roomName, username string) {
+	roomVal, _ := h.rooms.LoadOrStore(roomName, &sync.Map{})
+	roomUsers := roomVal.(*sync.Map)
+	roomUsers.Store(username, struct{}{})
+	logger.L.Infow("用户加入房间", "user", username, "room", roomName)
+}
+
+// LeaveRoom 用户离开房间
+func (h *Hub) LeaveRoom(roomName, username string) {
+	if roomVal, ok := h.rooms.Load(roomName); ok {
+		roomUsers := roomVal.(*sync.Map)
+		roomUsers.Delete(username)
+	}
+}
+
+// BroadcastToRoom 向房间内所有用户广播消息（排除发送者）
+func (h *Hub) BroadcastToRoom(roomName, senderName string, message []byte) {
+	if roomVal, ok := h.rooms.Load(roomName); ok {
+		roomUsers := roomVal.(*sync.Map)
+		roomUsers.Range(func(key, value interface{}) bool {
+			username := key.(string)
+			if username != senderName {
+				h.SendToUser(username, message)
+			}
+			return true
+		})
+	}
+}
+
+// GetRoomMembers 获取房间内在线成员
+func (h *Hub) GetRoomMembers(roomName string) []string {
+	var members []string
+	if roomVal, ok := h.rooms.Load(roomName); ok {
+		roomUsers := roomVal.(*sync.Map)
+		roomUsers.Range(func(key, value interface{}) bool {
+			members = append(members, key.(string))
+			return true
+		})
+	}
+	return members
+}
+
+// Shutdown 关闭所有WebSocket连接
+func (h *Hub) Shutdown() {
+	h.clients.Range(func(key, value interface{}) bool {
+		if client, ok := value.(*Client); ok {
+			client.Conn.Close()
+		}
+		return true
+	})
+	logger.L.Info("所有WebSocket连接已关闭")
+}
+
+// HandleRoomCommand 处理群聊相关命令，返回是否已处理
+func (h *Hub) HandleRoomCommand(cmd string, username string, roomSvc *service.RoomService, userID uint) []byte {
+	switch {
+	case cmd == "/rooms":
+		rooms, err := roomSvc.GetUserRooms(userID)
+		if err != nil {
+			return []byte("获取房间列表失败")
+		}
+		data, _ := json.Marshal(rooms)
+		return data
+
+	case len(cmd) > 8 && cmd[:8] == "/create ":
+		roomName := cmd[8:]
+		room, err := roomSvc.CreateRoom(roomName, userID)
+		if err != nil {
+			return []byte("创建失败: " + err.Error())
+		}
+		h.JoinRoom(room.Name, username)
+		return []byte("房间 " + roomName + " 创建成功，已自动加入")
+
+	case len(cmd) > 6 && cmd[:6] == "/join ":
+		roomName := cmd[6:]
+		room, err := roomSvc.GetRoomByName(roomName)
+		if err != nil {
+			return []byte("房间不存在: " + roomName)
+		}
+		if err := roomSvc.JoinRoom(room.ID, userID); err != nil {
+			return []byte("加入房间失败")
+		}
+		h.JoinRoom(roomName, username)
+		h.BroadcastToRoom(roomName, username, []byte("系统: "+username+" 加入了房间"))
+		return []byte("已加入房间: " + roomName)
+
+	case len(cmd) > 7 && cmd[:7] == "/leave ":
+		roomName := cmd[7:]
+		room, err := roomSvc.GetRoomByName(roomName)
+		if err != nil {
+			return []byte("房间不存在")
+		}
+		roomSvc.LeaveRoom(room.ID, userID)
+		h.LeaveRoom(roomName, username)
+		h.BroadcastToRoom(roomName, username, []byte("系统: "+username+" 离开了房间"))
+		return []byte("已离开房间: " + roomName)
+	}
+	return nil
 }

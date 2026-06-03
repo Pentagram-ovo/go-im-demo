@@ -2,9 +2,9 @@ package config
 
 import (
 	"fmt"
-	"log"
-	"os"
 	"time"
+
+	"go-im-demo/internal/logger"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -12,35 +12,10 @@ import (
 
 var DB *gorm.DB
 
-// 为docker做准备
-func getDSN() string {
-	host := os.Getenv("MYSQL_HOST")
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	port := os.Getenv("MYSQL_PORT")
-	if port == "" {
-		port = "3306"
-	}
-	user := os.Getenv("MYSQL_USER")
-	if user == "" {
-		user = "root"
-	}
-	password := os.Getenv("MYSQL_PASSWORD")
-	if password == "" {
-		password = "123456"
-	}
-	dbName := os.Getenv("MYSQL_DB")
-	if dbName == "" {
-		dbName = "im"
-	}
-	return fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?charset=utf8mb4&parseTime=True&loc=Local",
-		user, password, host, port, dbName)
-}
-
-func WaitForMySQL() {
+func WaitForMySQL(cfg MySQLConfig) {
+	dsn := cfg.DSN()
 	for i := 0; i < 30; i++ {
-		db, err := gorm.Open(mysql.Open(getDSN()), &gorm.Config{})
+		db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
 		if err == nil {
 			sqlDB, _ := db.DB()
 			if sqlDB.Ping() == nil {
@@ -49,18 +24,36 @@ func WaitForMySQL() {
 			}
 			sqlDB.Close()
 		}
-		log.Printf("等待 MySQL 就绪... (%d/30)", i+1)
+		logger.L.Infow("等待MySQL就绪", "attempt", i+1)
 		time.Sleep(2 * time.Second)
 	}
-	log.Fatal("MySQL 未能就绪，退出")
+	logger.L.Fatal("MySQL未能就绪，退出")
 }
 
-func InitMysql() {
-	dsn := getDSN()
+func InitMysql(cfg MySQLConfig) {
+	dsn := cfg.DSN()
 	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
 	if err != nil {
 		panic("连接数据库失败：" + err.Error())
 	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		panic("获取数据库实例失败：" + err.Error())
+	}
+	sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
+	sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
+	sqlDB.SetConnMaxLifetime(cfg.ConnMaxLifetime)
+
 	DB = db
 	fmt.Println("连接数据库成功！")
+}
+
+func CloseDB() {
+	if DB != nil {
+		sqlDB, err := DB.DB()
+		if err == nil {
+			sqlDB.Close()
+		}
+	}
 }
