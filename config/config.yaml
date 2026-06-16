@@ -28,12 +28,3 @@ jwt:
 log:
   level: debug       # debug / info / warn / error
   format: console    # console / json
-
-rate_limit:
-  enabled: true
-  global_rps: 100     # 全局每秒请求数
-  per_ip_rps: 20      # 单IP每秒请求数
-  login_rps: 5        # 登录接口限流
-  register_rps: 3     # 注册接口限流
-
-sensitive_words_file: config/sensitive_words.txt

@@ -8,13 +8,11 @@ import (
 )
 
 type Config struct {
-	Server             ServerConfig    `mapstructure:"server"`
-	MySQL              MySQLConfig     `mapstructure:"mysql"`
-	Redis              RedisConfig     `mapstructure:"redis"`
-	JWT                JWTConfig       `mapstructure:"jwt"`
-	Log                LogConfig       `mapstructure:"log"`
-	RateLimit          RateLimitConfig `mapstructure:"rate_limit"`
-	SensitiveWordsFile string          `mapstructure:"sensitive_words_file"`
+	Server ServerConfig `mapstructure:"server"`
+	MySQL  MySQLConfig  `mapstructure:"mysql"`
+	Redis  RedisConfig  `mapstructure:"redis"`
+	JWT    JWTConfig    `mapstructure:"jwt"`
+	Log    LogConfig    `mapstructure:"log"`
 }
 
 type ServerConfig struct {
@@ -60,14 +58,6 @@ type JWTConfig struct {
 type LogConfig struct {
 	Level  string `mapstructure:"level"`
 	Format string `mapstructure:"format"`
-}
-
-type RateLimitConfig struct {
-	Enabled     bool    `mapstructure:"enabled"`
-	GlobalRPS   float64 `mapstructure:"global_rps"`
-	PerIPRPS    float64 `mapstructure:"per_ip_rps"`
-	LoginRPS    float64 `mapstructure:"login_rps"`
-	RegisterRPS float64 `mapstructure:"register_rps"`
 }
 
 var AppConfig *Config

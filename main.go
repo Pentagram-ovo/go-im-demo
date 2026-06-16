@@ -11,7 +11,6 @@ import (
 
 	"go-im-demo/config"
 	"go-im-demo/internal/api"
-	"go-im-demo/internal/filter"
 	"go-im-demo/internal/grpc"
 	"go-im-demo/internal/logger"
 	"go-im-demo/internal/middleware"
@@ -32,13 +31,6 @@ func main() {
 	middleware.InitJWT(cfg.JWT.Secret)
 	logger.Init(cfg.Log.Level, cfg.Log.Format)
 	defer logger.Sync()
-
-	// 初始化敏感词过滤器
-	if err := filter.DefaultFilter.LoadFromFile(cfg.SensitiveWordsFile); err != nil {
-		logger.L.Warnw("加载敏感词库失败", "error", err)
-	} else {
-		logger.L.Info("敏感词过滤器初始化完成")
-	}
 
 	// 1. 初始化数据库和 Redis
 	config.WaitForMySQL(cfg.MySQL)
@@ -75,7 +67,7 @@ func main() {
 	}()
 
 	// 4. HTTP 服务
-	r := router.SetupRouter(userHandler, messageHandler, messageService, userService, roomService, cfg.RateLimit)
+	r := router.SetupRouter(userHandler, messageHandler, messageService, userService, roomService)
 	srv := &http.Server{
 		Addr:         ":" + cfg.Server.Port,
 		Handler:      r,

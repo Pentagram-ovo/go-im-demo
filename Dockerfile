@@ -1,9 +1,10 @@
-FROM golang:1.25-alpine AS builder
+FROM docker.xuanyuan.run/golang:1.25-alpine AS builder
 WORKDIR /app
 
-RUN apk add --no-cache git gcc musl-dev
+RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories && \
+    apk add --no-cache git gcc musl-dev
 
-ENV GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=https://goproxy.cn,direct
 ENV CGO_ENABLED=0
 
 COPY go.mod go.sum ./
@@ -12,12 +13,14 @@ RUN go mod download
 COPY . .
 RUN go build -ldflags="-s -w" -o go-im-demo ./main.go
 
-FROM alpine:3.21
+FROM docker.xuanyuan.run/alpine:3.21
 WORKDIR /app
 
-RUN apk add --no-cache ca-certificates tzdata && \
+RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories && \
+    apk add --no-cache ca-certificates tzdata && \
     cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
-    echo "Asia/Shanghai" > /etc/timezone
+    echo "Asia/Shanghai" > /etc/timezone && \
+    rm -rf /var/cache/apk/*
 
 COPY --from=builder /app/go-im-demo /app/
 COPY --from=builder /app/config ./config

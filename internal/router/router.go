@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"go-im-demo/config"
 	"go-im-demo/internal/api"
 	"go-im-demo/internal/logger"
 	"go-im-demo/internal/middleware"
@@ -32,34 +31,18 @@ func SetupRouter(
 	messageService *service.MessageService,
 	userService *service.UserService,
 	roomService *service.RoomService,
-	rlCfg config.RateLimitConfig,
 ) *gin.Engine {
 	r := gin.Default()
 	r.Use(middleware.Cors())
-
-	// 限流中间件
-	if rlCfg.Enabled {
-		r.Use(middleware.GlobalRateLimit(int(rlCfg.GlobalRPS), int(rlCfg.GlobalRPS)))
-		r.Use(middleware.PerIPRateLimit(int(rlCfg.PerIPRPS), int(rlCfg.PerIPRPS)*2))
-	}
 
 	// 静态文件
 	r.StaticFile("/", "./public/index.html")
 	r.StaticFile("/login.html", "./public/login.html")
 	r.Static("/static", "./public/static")
 
-	// REST 接口（注册/登录有独立限流）
-	registerGroup := r.Group("/register")
-	if rlCfg.Enabled {
-		registerGroup.Use(middleware.RegisterRateLimit(int(rlCfg.RegisterRPS)))
-	}
-	registerGroup.POST("", userHandler.Register)
-
-	loginGroup := r.Group("/login")
-	if rlCfg.Enabled {
-		loginGroup.Use(middleware.LoginRateLimit(int(rlCfg.LoginRPS)))
-	}
-	loginGroup.POST("", userHandler.Login)
+	// REST 接口
+	r.POST("/register", userHandler.Register)
+	r.POST("/login", userHandler.Login)
 
 	r.GET("/messages", messageHandler.GetHistory)
 

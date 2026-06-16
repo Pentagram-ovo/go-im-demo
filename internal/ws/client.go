@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"go-im-demo/internal/filter"
 	"go-im-demo/internal/grpc"
 	"go-im-demo/internal/logger"
 	"go-im-demo/internal/model"
@@ -103,13 +102,6 @@ func (c *Client) ReadPump(hub *Hub) {
 		}
 		if msg.To == c.UserName {
 			c.Send <- []byte("不能给自己发消息")
-			continue
-		}
-
-		// 敏感词过滤
-		if word := filter.DefaultFilter.FindOne(msg.Content); word != "" {
-			c.Send <- []byte("消息包含敏感词，发送失败")
-			logger.L.Warnw("敏感词拦截", "user", c.UserName, "word", word)
 			continue
 		}
 
