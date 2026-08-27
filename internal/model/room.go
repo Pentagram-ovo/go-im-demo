@@ -9,6 +9,7 @@ type Room struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
 	Name      string    `gorm:"uniqueIndex;size:64;not null" json:"name"`
 	CreatedBy uint      `gorm:"not null" json:"created_by"`
+	Password  string    `gorm:"size:64" json:"-"`
 	CreatedAt time.Time `json:"created_at"`
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"go-im-demo/internal/middleware"
 	"go-im-demo/internal/model"
 
 	"gorm.io/gorm"
@@ -17,7 +18,7 @@ func NewRoomService(db *gorm.DB) *RoomService {
 	return &RoomService{Db: db}
 }
 
-func (s *RoomService) CreateRoom(name string, creatorID uint) (*model.Room, error) {
+func (s *RoomService) CreateRoom(name string, creatorID uint, password string) (*model.Room, error) {
 	if name == "" {
 		return nil, errors.New("房间名不能为空")
 	}
@@ -27,9 +28,18 @@ func (s *RoomService) CreateRoom(name string, creatorID uint) (*model.Room, erro
 		return nil, errors.New("房间已存在")
 	}
 
+	hashPassword := ""
+	if password != "" {
+		hash, err := middleware.HashPassword(password)
+		if err != nil {
+			return nil, errors.New("房间密码加密失败")
+		}
+		hashPassword = hash
+	}
 	room := model.Room{
 		Name:      name,
 		CreatedBy: creatorID,
+		Password:  hashPassword,
 	}
 	if err := s.Db.Create(&room).Error; err != nil {
 		return nil, errors.New("创建房间失败")
@@ -68,6 +78,12 @@ func (s *RoomService) LeaveRoom(roomID, userID uint) error {
 		Delete(&model.RoomMember{}).Error
 }
 
+func (s *RoomService) GetAllRooms() ([]model.Room, error) {
+	var rooms []model.Room
+	err := s.Db.Order("id").Find(&rooms).Error
+	return rooms, err
+}
+
 func (s *RoomService) GetUserRooms(userID uint) ([]model.Room, error) {
 	var rooms []model.Room
 	err := s.Db.Raw(
@@ -90,6 +106,14 @@ func (s *RoomService) GetRoomMembers(roomID uint) ([]model.RoomMember, error) {
 	var members []model.RoomMember
 	err := s.Db.Where("room_id = ?", roomID).Find(&members).Error
 	return members, err
+}
+
+func (s *RoomService) IsMember(roomID, userID uint) bool {
+	var count int64
+	s.Db.Model(&model.RoomMember{}).
+		Where("room_id = ? AND user_id = ?", roomID, userID).
+		Count(&count)
+	return count > 0
 }
 
 func (s *RoomService) GetRoomMessages(roomID uint, page, size int) ([]model.RoomMessage, int64, error) {

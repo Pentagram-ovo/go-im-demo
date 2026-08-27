@@ -3,7 +3,9 @@ package ws
 import (
 	"encoding/json"
 	"go-im-demo/internal/logger"
+	"go-im-demo/internal/middleware"
 	"go-im-demo/internal/service"
+	"strings"
 	"sync"
 )
 
@@ -127,17 +129,40 @@ func (h *Hub) Shutdown() {
 // HandleRoomCommand 处理群聊相关命令，返回是否已处理
 func (h *Hub) HandleRoomCommand(cmd string, username string, roomSvc *service.RoomService, userID uint) []byte {
 	switch {
+	case cmd == "/roomsall":
+		rooms, err := roomSvc.GetAllRooms()
+		if err != nil {
+			return []byte("获取房间列表失败")
+		}
+		infos := make([]map[string]interface{}, 0, len(rooms))
+		for _, r := range rooms {
+			infos = append(infos, map[string]interface{}{
+				"name":       r.Name,
+				"is_private": r.Password != "",
+				"joined":     roomSvc.IsMember(r.ID, userID),
+			})
+		}
+		data, _ := json.Marshal(map[string]interface{}{"type": "rooms_all", "rooms": infos})
+		return data
+
 	case cmd == "/rooms":
 		rooms, err := roomSvc.GetUserRooms(userID)
 		if err != nil {
 			return []byte("获取房间列表失败")
 		}
-		data, _ := json.Marshal(rooms)
+		infos := make([]map[string]interface{}, 0, len(rooms))
+		for _, r := range rooms {
+			infos = append(infos, map[string]interface{}{
+				"name":       r.Name,
+				"is_private": r.Password != "",
+			})
+		}
+		data, _ := json.Marshal(map[string]interface{}{"type": "rooms", "rooms": infos})
 		return data
 
 	case len(cmd) > 8 && cmd[:8] == "/create ":
-		roomName := cmd[8:]
-		room, err := roomSvc.CreateRoom(roomName, userID)
+		roomName, password := splitRoomCmd(cmd[8:])
+		room, err := roomSvc.CreateRoom(roomName, userID, password)
 		if err != nil {
 			return []byte("创建失败: " + err.Error())
 		}
@@ -145,10 +170,16 @@ func (h *Hub) HandleRoomCommand(cmd string, username string, roomSvc *service.Ro
 		return []byte("房间 " + roomName + " 创建成功，已自动加入")
 
 	case len(cmd) > 6 && cmd[:6] == "/join ":
-		roomName := cmd[6:]
+		roomName, password := splitRoomCmd(cmd[6:])
 		room, err := roomSvc.GetRoomByName(roomName)
 		if err != nil {
 			return []byte("房间不存在: " + roomName)
+		}
+		if room.Password != "" && password == "" {
+			return []byte("该房间需要密码，请先输入密码")
+		}
+		if room.Password != "" && !middleware.CheckPassword(password, room.Password) {
+			return []byte("加入失败: 房间密码错误")
 		}
 		if err := roomSvc.JoinRoom(room.ID, userID); err != nil {
 			return []byte("加入房间失败")
@@ -169,4 +200,12 @@ func (h *Hub) HandleRoomCommand(cmd string, username string, roomSvc *service.Ro
 		return []byte("已离开房间: " + roomName)
 	}
 	return nil
+}
+
+// splitRoomCmd 解析 "房间名|密码"，公开房间不带密码
+func splitRoomCmd(raw string) (name, password string) {
+	if idx := strings.Index(raw, "|"); idx >= 0 {
+		return raw[:idx], raw[idx+1:]
+	}
+	return raw, ""
 }
