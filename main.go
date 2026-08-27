@@ -47,7 +47,7 @@ func main() {
 
 	// 3. 初始化 handler
 	userHandler := api.NewUserHandler(userService)
-	messageHandler := api.NewMessageHandler(messageService, userService)
+	messageHandler := api.NewMessageHandler(messageService, userService, roomService)
 	if err := grpc.InitChatClient("localhost:" + cfg.Server.GRPCPort); err != nil {
 		logger.L.Fatalw("gRPC客户端连接失败", "error", err)
 	}

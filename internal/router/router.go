@@ -34,6 +34,11 @@ func SetupRouter(
 ) *gin.Engine {
 	r := gin.Default()
 	r.Use(middleware.Cors())
+	// 静态资源禁用缓存，避免浏览器缓存旧版前端
+	r.Use(func(c *gin.Context) {
+		c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
+		c.Next()
+	})
 
 	// 静态文件
 	r.StaticFile("/", "./public/index.html")
@@ -45,6 +50,7 @@ func SetupRouter(
 	r.POST("/login", userHandler.Login)
 
 	r.GET("/messages", messageHandler.GetHistory)
+	r.GET("/room/messages", messageHandler.GetRoomHistory)
 
 	// WebSocket
 	r.GET("/ws", func(c *gin.Context) {
