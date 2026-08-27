@@ -1,0 +1,22 @@
+# 编译产物
+*.exe
+*.out
+
+# 构建/临时目录
+tmp/
+
+# 日志
+*.log
+logs/
+
+# 本地环境配置
+.env
+.env.local
+
+# IDE 会话状态
+.idea/claudeCodeTabState.xml
+.vscode/
+
+# 系统文件
+.DS_Store
+Thumbs.db
