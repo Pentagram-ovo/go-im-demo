@@ -97,6 +97,75 @@
             border-bottom: 1px solid #ddd;
             font-size: 14px;
             color: #333;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .exit-chat-btn {
+            background: #e74c3c;
+            color: #fff;
+            border: none;
+            padding: 6px 14px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            display: none;
+        }
+        .modal-overlay {
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.4);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+        }
+        .modal {
+            background: #fff;
+            border-radius: 10px;
+            padding: 20px;
+            width: 320px;
+            box-shadow: 0 8px 30px rgba(0,0,0,0.2);
+        }
+        .modal-title {
+            font-size: 16px;
+            font-weight: bold;
+            margin-bottom: 14px;
+            color: #333;
+        }
+        .modal-body .room-input {
+            margin-bottom: 10px;
+        }
+        .room-option {
+            font-size: 13px;
+            color: #555;
+            margin-right: 16px;
+            cursor: pointer;
+        }
+        .modal-msg {
+            font-size: 12px;
+            color: #e74c3c;
+            min-height: 16px;
+            margin: 6px 0 0;
+        }
+        .modal-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        .modal-actions button {
+            padding: 7px 18px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            background: #667eea;
+            color: #fff;
+            font-size: 13px;
+        }
+        .modal-actions button.cancel {
+            background: #ddd;
+            color: #333;
         }
         .messages {
             flex: 1;
@@ -169,9 +238,7 @@
         .input-area button:hover {
             background: #5a6fd6;
         }
-        #targetUser {
-            width: 160px;
-        }
+
     </style>
 </head>
 <body>
@@ -191,26 +258,47 @@
         <h3>群聊房间</h3>
         <ul id="roomList"></ul>
         <div class="room-input">
-            <input type="text" id="newRoomName" placeholder="房间名">
-            <button onclick="createRoom()">创建</button>
-        </div>
-        <div class="room-input">
-            <input type="text" id="joinRoomName" placeholder="加入房间">
-            <button onclick="joinRoom()">加入</button>
+            <button onclick="openCreateRoomModal()" style="flex:1;">创建房间</button>
+            <button onclick="openJoinRoomModal()" style="flex:1;">加入房间</button>
         </div>
         <div style="margin-top:10px;font-size:11px;color:#999;">
-            提示: 发送框输入 #房间名 发群聊<br>
-            命令: /rooms /join /create /leave
+            点击左侧用户或房间开始聊天<br>
+            私密房间加入时需输入密码
         </div>
     </div>
     <div class="chat-area">
-        <div class="chat-header" id="chatTarget">私聊</div>
+        <div class="chat-header">
+            <span id="chatTarget">私聊</span>
+            <button id="btnExitChat" class="exit-chat-btn" onclick="exitChat()">退出</button>
+        </div>
         <div class="messages" id="messages"></div>
         <div class="input-area">
-            <input type="text" id="targetUser" placeholder="对方用户名或 #房间名">
             <input type="text" id="msgInput" placeholder="输入消息...">
             <button onclick="sendMsg()">发送</button>
             <button onclick="loadHistory()">历史</button>
+        </div>
+    </div>
+</div>
+<!-- 创建/加入房间弹窗 -->
+<div class="modal-overlay" id="roomModal" style="display:none;">
+    <div class="modal">
+        <div class="modal-title" id="roomModalTitle">创建房间</div>
+        <div class="modal-body">
+            <div class="room-input">
+                <input type="text" id="modalRoomName" placeholder="房间名" onkeydown="if(event.key==='Enter')submitRoomModal()">
+            </div>
+            <div id="createPassOptions" style="display:none;">
+                <label class="room-option"><input type="radio" name="roomPassOpt" value="public" checked onchange="toggleModalPass()"> 无密码</label>
+                <label class="room-option"><input type="radio" name="roomPassOpt" value="private" onchange="toggleModalPass()"> 设置密码</label>
+            </div>
+            <div class="room-input" id="modalPassRow" style="display:none;">
+                <input type="password" id="modalRoomPass" placeholder="设置房间密码" onkeydown="if(event.key==='Enter')submitRoomModal()">
+            </div>
+            <p class="modal-msg" id="roomModalMsg"></p>
+        </div>
+        <div class="modal-actions">
+            <button onclick="submitRoomModal()" id="roomModalOk">确定</button>
+            <button onclick="closeRoomModal()" class="cancel">取消</button>
         </div>
     </div>
 </div>

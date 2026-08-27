@@ -5,10 +5,22 @@ let token = localStorage.getItem("im_token") || "";
 let heartbeatInterval = null;
 let onlineRefreshInterval = null;
 let myRooms = [];
+let roomModalMode = "create";
+let pendingRoomReply = null;
+let currentTarget = "";
+let joinStep = 1;
 
 function formatTime(timestamp) {
     const date = new Date(timestamp * 1000);
-    return date.toLocaleTimeString();
+    const now = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    const hm = pad(date.getHours()) + ":" + pad(date.getMinutes());
+    if (date.getFullYear() === now.getFullYear() &&
+        date.getMonth() === now.getMonth() &&
+        date.getDate() === now.getDate()) {
+        return hm;
+    }
+    return (date.getMonth() + 1) + "月" + date.getDate() + "日 " + hm;
 }
 
 function appendChatMessage(from, content, time, room) {
@@ -119,16 +131,21 @@ function connectWebSocket() {
         }, 20000);
         updateOnlineUsers();
         onlineRefreshInterval = setInterval(updateOnlineUsers, 10000);
-        // 拉取已加入的房间列表
-        ws.send(JSON.stringify({ to: "server", content: "/rooms" }));
+        // 拉取所有房间列表
+        ws.send(JSON.stringify({ to: "server", content: "/roomsall" }));
     };
     ws.onmessage = function(event) {
         try {
             const msg = JSON.parse(event.data);
             if (msg.type === "pong") return;
-            // 房间列表
-            if (Array.isArray(msg) && msg.length > 0 && msg[0].name !== undefined) {
-                renderRoomList(msg);
+            // 所有房间列表（含私密房间）
+            if (msg.type === "rooms_all") {
+                renderRoomList(msg.rooms);
+                return;
+            }
+            // 我加入的房间列表（兼容旧命令）
+            if (msg.type === "rooms") {
+                renderRoomList(msg.rooms);
                 return;
             }
             // 在线用户列表
@@ -145,7 +162,13 @@ function connectWebSocket() {
             // 系统消息
             appendSystemMsg(event.data);
         } catch (e) {
-            appendSystemMsg(event.data);
+            const text = event.data;
+            if (pendingRoomReply && text && !text.startsWith("系统:")) {
+                const cb = pendingRoomReply;
+                pendingRoomReply = null;
+                cb(text);
+            }
+            appendSystemMsg(text);
         }
     };
     ws.onclose = function() {
@@ -177,42 +200,198 @@ function renderRoomList(rooms) {
     myRooms = rooms;
     const ul = document.getElementById("roomList");
     if (!ul) return;
-    ul.innerHTML = rooms.map(r => `<li onclick="setTarget('#${r.name}')"># ${r.name}</li>`).join("");
+    ul.innerHTML = rooms.map(r => `<li onclick="onRoomClick(this)" data-name="${r.name}" data-private="${r.is_private}" data-joined="${!!r.joined}">${r.is_private ? "🔒 " : ""}# ${r.name}</li>`).join("");
 }
 
-// ---- 群聊功能 ----
-function createRoom() {
-    const name = document.getElementById("newRoomName").value.trim();
-    if (!name) return;
+function refreshRoomList() {
     if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ to: "server", content: "/create " + name }));
-        document.getElementById("newRoomName").value = "";
-        // 刷新房间列表
-        setTimeout(() => {
-            ws.send(JSON.stringify({ to: "server", content: "/rooms" }));
-        }, 300);
+        ws.send(JSON.stringify({ to: "server", content: "/roomsall" }));
     }
 }
 
-function joinRoom() {
-    const name = document.getElementById("joinRoomName").value.trim();
-    if (!name) return;
+function onRoomClick(el) {
+    const name = el.dataset.name;
+    const isPrivate = el.dataset.private === "true";
+    const joined = el.dataset.joined === "true";
+    if (joined) {
+        setTarget("#" + name);
+        return;
+    }
+    if (isPrivate) {
+        // 私密房间：弹窗输入密码
+        openJoinRoomModal(name);
+        return;
+    }
+    // 公开房间：直接加入并进入
     if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ to: "server", content: "/join " + name }));
-        document.getElementById("joinRoomName").value = "";
-        setTimeout(() => {
-            ws.send(JSON.stringify({ to: "server", content: "/rooms" }));
-        }, 300);
+        setTarget("#" + name);
+        refreshRoomList();
+    } else {
+        appendSystemMsg("连接已断开");
     }
+}
+
+// ---- 群聊功能（弹窗创建/加入） ----
+function openCreateRoomModal() {
+    roomModalMode = "create";
+    document.getElementById("roomModalTitle").textContent = "创建房间";
+    document.getElementById("roomModalOk").textContent = "创建";
+    document.getElementById("createPassOptions").style.display = "block";
+    document.getElementById("modalPassRow").style.display = "none";
+    document.querySelector('input[name="roomPassOpt"][value="public"]').checked = true;
+    document.getElementById("modalRoomName").value = "";
+    document.getElementById("modalRoomPass").value = "";
+    setRoomModalMsg("");
+    document.getElementById("roomModal").style.display = "flex";
+    document.getElementById("modalRoomName").focus();
+}
+
+function openJoinRoomModal(name) {
+    roomModalMode = "join";
+    joinStep = 1;
+    document.getElementById("roomModalTitle").textContent = "加入房间";
+    document.getElementById("roomModalOk").textContent = "加入";
+    document.getElementById("createPassOptions").style.display = "none";
+    document.getElementById("modalPassRow").style.display = "none";
+    document.getElementById("modalRoomName").value = name ? name.replace(/^#/, "") : "";
+    document.getElementById("modalRoomPass").value = "";
+    setRoomModalMsg("");
+    document.getElementById("roomModal").style.display = "flex";
+    if (name) {
+        // 点击私密房间进入：直接进入密码步骤
+        joinStep = 2;
+        document.getElementById("modalPassRow").style.display = "flex";
+        document.getElementById("modalRoomPass").placeholder = "输入房间密码";
+        document.getElementById("modalRoomPass").focus();
+    } else {
+        document.getElementById("modalRoomName").focus();
+    }
+}
+
+function closeRoomModal() {
+    document.getElementById("roomModal").style.display = "none";
+    pendingRoomReply = null;
+}
+
+function setRoomModalMsg(text) {
+    document.getElementById("roomModalMsg").textContent = text;
+}
+
+function toggleModalPass() {
+    const opt = document.querySelector('input[name="roomPassOpt"]:checked');
+    document.getElementById("modalPassRow").style.display =
+        (opt && opt.value === "private") ? "flex" : "none";
+}
+
+function submitRoomModal() {
+    const name = document.getElementById("modalRoomName").value.trim();
+    if (!name) return setRoomModalMsg("请输入房间名");
+    if (!ws || ws.readyState !== WebSocket.OPEN) return setRoomModalMsg("连接已断开");
+    if (roomModalMode === "create") {
+        let pass = document.getElementById("modalRoomPass").value.trim();
+        const opt = document.querySelector('input[name="roomPassOpt"]:checked');
+        if (opt && opt.value === "private") {
+            if (!pass) return setRoomModalMsg("请设置房间密码");
+        } else {
+            pass = "";
+        }
+        const content = "/create " + name + (pass ? "|" + pass : "");
+        setRoomModalMsg("请稍候...");
+        pendingRoomReply = function(reply) {
+            if (reply === null) {
+                closeRoomModal();
+                return;
+            }
+            if (reply && reply.indexOf("成功") >= 0) {
+                closeRoomModal();
+                setTarget("#" + name);
+                refreshRoomList();
+                return;
+            }
+            setRoomModalMsg(reply || "操作失败");
+        };
+        ws.send(JSON.stringify({ to: "server", content: content }));
+        return;
+    }
+    // 加入房间：两步流程（先房间名，私密房间再输密码）
+    if (joinStep === 1) {
+        setRoomModalMsg("请稍候...");
+        pendingRoomReply = function(reply) {
+            if (reply === null) {
+                closeRoomModal();
+                return;
+            }
+            if (reply && reply.indexOf("需要密码") >= 0) {
+                joinStep = 2;
+                document.getElementById("modalPassRow").style.display = "flex";
+                document.getElementById("modalRoomPass").placeholder = "输入房间密码";
+                setRoomModalMsg("该房间需要密码，请输入后重试");
+                document.getElementById("modalRoomPass").focus();
+                return;
+            }
+            if (reply && reply.indexOf("已加入") >= 0) {
+                closeRoomModal();
+                setTarget("#" + name);
+                refreshRoomList();
+                return;
+            }
+            setRoomModalMsg(reply || "操作失败");
+        };
+        ws.send(JSON.stringify({ to: "server", content: "/join " + name }));
+        return;
+    }
+    const pass = document.getElementById("modalRoomPass").value.trim();
+    if (!pass) return setRoomModalMsg("请输入房间密码");
+    setRoomModalMsg("请稍候...");
+    pendingRoomReply = function(reply) {
+        if (reply === null) {
+            closeRoomModal();
+            return;
+        }
+        if (reply && reply.indexOf("已加入") >= 0) {
+            closeRoomModal();
+            setTarget("#" + name);
+            refreshRoomList();
+            return;
+        }
+        setRoomModalMsg(reply || "操作失败");
+    };
+    ws.send(JSON.stringify({ to: "server", content: "/join " + name + "|" + pass }));
 }
 
 function setTarget(target) {
-    document.getElementById("targetUser").value = target;
+    if (target === currentTarget) return;
+    currentTarget = target;
+    // 切换会话时清空上一个会话的消息
+    document.getElementById("messages").innerHTML = "";
+    const header = document.getElementById("chatTarget");
+    const btn = document.getElementById("btnExitChat");
     if (target.startsWith("#")) {
-        document.getElementById("chatTarget").textContent = "群聊: " + target;
+        header.textContent = "群聊: " + target;
     } else {
-        document.getElementById("chatTarget").textContent = "私聊: " + target;
+        header.textContent = "私聊: " + target;
     }
+    if (btn) btn.style.display = "inline-block";
+}
+
+function exitChat() {
+    const target = currentTarget;
+    if (target.startsWith("#")) {
+        const roomName = target.slice(1);
+        if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ to: "server", content: "/leave " + roomName }));
+        }
+        appendSystemMsg("已退出房间: " + roomName);
+        refreshRoomList();
+    } else if (target) {
+        appendSystemMsg("已退出私聊");
+    }
+    currentTarget = "";
+    document.getElementById("messages").innerHTML = "";
+    document.getElementById("chatTarget").textContent = "私聊";
+    const btn = document.getElementById("btnExitChat");
+    if (btn) btn.style.display = "none";
 }
 
 function disconnect() {
@@ -228,8 +407,12 @@ function disconnect() {
 
 function sendMsg() {
     const content = document.getElementById("msgInput").value.trim();
-    const target = document.getElementById("targetUser").value.trim();
-    if (!content || !ws || !target) return;
+    const target = currentTarget;
+    if (!content || !ws) return;
+    if (!target) {
+        appendSystemMsg("请先点击左侧用户或房间开始聊天");
+        return;
+    }
     if (target === currentUser) {
         appendSystemMsg("不能给自己发消息");
         document.getElementById("msgInput").value = "";
@@ -237,24 +420,32 @@ function sendMsg() {
     }
     const now = Math.floor(Date.now() / 1000);
     ws.send(JSON.stringify({ to: target, content: content, time: now }));
-    if (!target.startsWith("#")) {
-        appendChatMessage(currentUser, content, now);
-    }
+    appendChatMessage(currentUser, content, now);
     document.getElementById("msgInput").value = "";
 }
 
 async function loadHistory() {
-    const peer = document.getElementById("targetUser").value.trim();
-    if (!peer) return alert("请输入对方用户名");
-    if (peer.startsWith("#")) return alert("群聊历史请使用 /rooms 查看"); // TODO: room history API
-    const res = await fetch("/messages?token=" + token + "&peer_name=" + peer + "&page=1&size=30");
+    const peer = currentTarget;
+    if (!peer) return alert("请先点击左侧用户或房间，再查看历史");
+    const isRoom = peer.startsWith("#");
+    let url;
+    if (isRoom) {
+        url = "/room/messages?token=" + token + "&room_name=" + encodeURIComponent(peer.slice(1)) + "&page=1&size=30";
+    } else {
+        url = "/messages?token=" + token + "&peer_name=" + encodeURIComponent(peer) + "&page=1&size=30";
+    }
+    const res = await fetch(url);
     const data = await res.json();
     if (!res.ok) return alert(data.error || "加载历史失败");
     document.getElementById("messages").innerHTML = "";
-    const messages = data.messages.reverse();
+    const messages = (data.messages || []).reverse();
+    if (messages.length === 0) {
+        appendSystemMsg("暂无聊天记录");
+        return;
+    }
     messages.forEach(msg => {
-        const sender = msg.from_id === currentUserID ? currentUser : peer;
-        appendChatMessage(sender, msg.content, msg.created_at_unix || new Date(msg.created_at).getTime()/1000);
+        const sender = isRoom ? msg.from : (msg.from_id === currentUserID ? currentUser : peer);
+        appendChatMessage(sender, msg.content, msg.created_at_unix || new Date(msg.created_at).getTime()/1000, isRoom ? peer : null);
     });
 }
 
