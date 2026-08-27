@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,9 +16,12 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+var (
+	serverURL = "ws://localhost:8080/ws"
+	baseHTTP  = "http://localhost:8080"
+)
+
 const (
-	serverURL      = "ws://localhost:8080/ws"
-	baseHTTP       = "http://localhost:8080"
 	totalConns     = 500 // 目标连接数（会注册等量用户）
 	heartbeatWait  = 60 * time.Second
 	msgTestCount   = 1000
@@ -28,6 +32,14 @@ const (
 	receiverUser = "bench_receiver"
 	receiverPass = "123456"
 )
+
+// init 支持通过环境变量 IM_SERVER 指定服务地址（默认 localhost:8080），便于容器内/跨机压测
+func init() {
+	if server := os.Getenv("IM_SERVER"); server != "" {
+		serverURL = "ws://" + server + "/ws"
+		baseHTTP = "http://" + server
+	}
+}
 
 type Message struct {
 	Type    string `json:"type"`
