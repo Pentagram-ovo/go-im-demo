@@ -58,8 +58,15 @@ func (h *Hub) SendToUser(username string, message []byte) bool {
 	if !ok {
 		return false
 	}
-	client.Send <- message
-	return true
+	if client.trySend(message) {
+		return true
+	}
+	// 发送队列已满 = 慢客户端（消费不动），踢掉而不是阻塞发送方/广播者，
+	// 避免单个慢用户拖垮整个群聊广播。ReadPump 读到连接关闭后自行完成清理。
+	h.clients.Delete(username)
+	client.Kick()
+	logger.L.Warnw("慢客户端已被下线", "user", username)
+	return false
 }
 
 // OnlineUsers 返回当前在线用户名列表
