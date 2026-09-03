@@ -2,7 +2,6 @@ let ws = null;
 let currentUser = "";
 let currentUserID = 0;
 let token = localStorage.getItem("im_token") || "";
-let heartbeatInterval = null;
 let onlineRefreshInterval = null;
 let myRooms = [];
 let roomModalMode = "create";
@@ -124,11 +123,6 @@ function connectWebSocket() {
     ws = new WebSocket("ws://localhost:8080/ws?token=" + token);
     ws.onopen = function() {
         appendSystemMsg("已连接到服务器");
-        heartbeatInterval = setInterval(() => {
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ type: "ping" }));
-            }
-        }, 20000);
         updateOnlineUsers();
         onlineRefreshInterval = setInterval(updateOnlineUsers, 10000);
         // 拉取所有房间列表
@@ -174,7 +168,6 @@ function connectWebSocket() {
     ws.onclose = function() {
         appendSystemMsg("连接已关闭");
         ws = null;
-        clearInterval(heartbeatInterval);
         clearInterval(onlineRefreshInterval);
     };
     ws.onerror = function() {
@@ -399,7 +392,6 @@ function disconnect() {
         ws.close();
         ws = null;
     }
-    clearInterval(heartbeatInterval);
     clearInterval(onlineRefreshInterval);
     localStorage.removeItem("im_token");
     window.location.href = "/login.html";
